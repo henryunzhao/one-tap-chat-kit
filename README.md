@@ -14,28 +14,30 @@ your own name.
 fork. Deploying somebody else's repository would give you a node you do not
 control.
 
-1. Fork the repository, then click **Deploy to Cloudflare** on your fork.
-2. Sign in to Cloudflare and to GitHub when asked, and click **Authorize**.
-   (Both accounts are free. GitHub only keeps your copy of the code, which
-   Cloudflare builds from.)
-3. **Generate a one-time `CLAIM_TOKEN` first.** The guided setup page has a
-   local browser generator — click it, copy the token, and paste it into the
-   `CLAIM_TOKEN` variable when Cloudflare asks for configuration. Do not skip
-   this: without it a stranger could claim your node before you do.
-4. Click **Deploy**. Open your new `workers.dev` site, paste the same
-   `CLAIM_TOKEN` into the **Claim this node** panel and submit. This makes the
-   node yours and closes the claim window for good.
-5. Download the **encrypted owner backup** from **Settings → Node
-   administration → Owner backup** and store the file away from this device.
-   The claim token is redeemed once; the backup is the only way back on a new
-   phone.
-6. Create your first room, then open **Settings → Node administration** to set
-   your own name, colour and contact details.
+1. Fork the repository to your own GitHub account.
+2. Open the setup page that came with the kit. It shows a one-time
+   **CLAIM_TOKEN** (press **New key** for a different one). Copy it. Any 20+
+   random letters and digits work too. This key is what lets only you claim the
+   node.
+3. Click **Deploy to Cloudflare** on your fork. Sign in to Cloudflare and to
+   GitHub when asked, and click **Authorize**. (Both accounts are free. GitHub
+   only keeps your copy of the code, which Cloudflare builds from.)
+4. On the setup screen, paste the token into the **CLAIM_TOKEN** field, leave
+   every other field as it is, and click **Deploy**.
+5. Open your new `workers.dev` address and paste the token into the claim box.
+   This makes the node yours and closes the window in which a stranger could
+   claim it first. (Deploying with `deploy.cmd` instead? It makes the token for
+   you and saves the ready-to-open link in `claim-link.txt`.)
+6. Right after claiming, click **Set up your node & NFC tags** on the home
+   screen (no room needs to exist first) to set your own name, colour and
+   contact details under **Settings → Node administration**.
 7. In the same panel, create an NFC tag and write the link it gives you onto the
    tag — once. The link never has to be rewritten.
+8. Download the **Owner backup** (same panel) and keep it somewhere safe. It is
+   the way back in from a new phone or browser.
 
-On Windows you can skip the browser steps: the portable deployer generates the
-token, prints a claim link, and opens it for you once.
+The only value you type is the claim key. You do not need to add other
+variables or run any commands.
 
 Brand-new Cloudflare account? Cloudflare asks you to pick a free `workers.dev`
 name once. Pick anything, then continue.
@@ -74,11 +76,11 @@ skewed clocks still agree on which room is "today".
 - **Transport:** WebSocket, with end-to-end encryption between clients.
 - **Storage:** no message history. Live messages exist only in memory. The only
   data kept is room settings, tag registry entries, branding, abuse reports
-  (metadata only), and encrypted notes left for later — deleted once read or
-  after 7 days.
+  (metadata only), encrypted notes left for later — deleted once read or after
+  7 days — and encrypted table bottles, kept for at most 72 hours.
 - **Closed by default:** a freshly deployed node cannot be claimed without the
   one-time claim token, and after that only the owner can create rooms.
-- **Limits:** 60 connections per address, 300 per node, 100 active rooms.
+- **Limits:** 60 connections per address, 300 per node, 100 active rooms. Public read endpoints (flow and table bottles) are rate limited too.
 
 The room password is a key-derivation factor and travels only in the URL
 fragment (after `#`), so it is never sent to the server. The server sees
@@ -145,9 +147,13 @@ content.
 
 Sticker links are rebuilt from an independent master seed, not from the claim
 token. Download the encrypted owner backup from **Settings → Node
-administration → Owner backup**; it contains the seed and owner secret
-encrypted with a passphrase you choose. Losing the seed means rewriting every
-sticker. Use **Reset link** to invalidate a printed sticker without changing
+administration → Owner backup**; it contains the seed and owner key
+encrypted with a passphrase you choose (PBKDF2-SHA-256, 600,000 rounds; older
+150,000-round backups still open). To get back in from a new phone or browser,
+open the node and tap **Node owner? Restore access** under the login form, then pick
+the backup file and enter the passphrase. Alternatively, copy an **owner link**
+(Settings → Owner credential → Copy owner link) on a device that is already the owner and open it on the new one.
+Losing the seed means rewriting every sticker. Use **Reset link** to invalidate a printed sticker without changing
 the table id.
 
 ## Buyer admin panel
@@ -176,7 +182,8 @@ Policy templates to adapt (do not ship them unchanged) live in
 npm test
 ```
 
-Fourteen suites run with plain Node, no test framework:
+Install dependencies first (`npm install`), then run the suites. Twenty
+suites run with plain Node, no test framework:
 
 - `test/aead.test.mjs` — RFC 8439 vectors, tamper rejection, and 200 random
   round-trips cross-checked against Node's native `chacha20-poly1305`.
@@ -192,8 +199,33 @@ Fourteen suites run with plain Node, no test framework:
   reset rejection and the grid layout rules.
 - `test/nfc-ui.test.mjs` — the settings panel shows only a versioned sticker
   link, the owner credential stays separate, and owners can rebuild every link.
-
-173+ assertions, no test framework.
+- `test/hardening.test.mjs` — plaintext-report switch, IP hashing, limits,
+  security headers, streaming body cap and read-endpoint rate limits.
+- `test/theme.test.mjs` — brand colour contrast, no hardcoded accent, dark
+  token set.
+- `test/claim-ui.test.mjs` — the claim modal and its error mapping.
+- `test/flow.test.mjs`, `test/flow-worker.test.mjs` — bottles between tables,
+  client and Worker side.
+- `test/recovery.test.mjs` — owner backup v1/v2, restore on a new device, owner
+  link, per-tab flow context.
+- `test/router.test.mjs` — drives the real front Worker into a real room: the
+  address header is always overwritten from the Cloudflare address, so a
+  spoofed header cannot dodge or poison the per-address limits.
+- `test/xss.test.mjs` — hostile nicknames, messages, file metadata, avatars and
+  backup files render as text; no inline event handlers; `innerHTML` sinks are
+  counted so a new one has to be reviewed.
+- `test/claim-race.test.mjs` — the claim prompt stays shut while a claim token is
+  being redeemed, even if a stale status answer arrives late.
+- `test/i18n.test.mjs` — no duplicate keys, the same keys and placeholders in all
+  five languages (the same check the release workflow runs).
+- `test/files.test.mjs` — file transfer limits: size, count and shape of what a
+  member sends, bounded decompression, memory release, a visible failed send,
+  and a packet size that fits the relay ceiling in big rooms; the per-room size
+  cap, and release of files that are never saved.
+- `test/limiter.test.mjs` — the per-connection flood guard: normal chat and the
+  heaviest legitimate file transfer pass, a flood is dropped and then cut off.
+- `test/polish.test.mjs` — Flow text rules (one line, no links), emoji support,
+  accessibility hooks, wording, privacy copy.
 
 ## Credits and license
 

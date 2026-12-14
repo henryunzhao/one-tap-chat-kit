@@ -17,6 +17,7 @@ import { showConfirm } from './util.dialog.js';
 import { isValidOwnerSecret, saveOwnerSecret, getOwnerSecret } from './util.roomkeys.js';
 import { getMasterSeed } from './util.seed.js';
 import { ensureOwnerFlowGroup } from './util.flow.js';
+import { readOwnerLink, buildOwnerLink, promptSeedIfMissing } from './util.restore.js';
 import {
 	parseTagHash, buildTagLink, fetchTagInfo, localDayIndex,
 	newTagId, newTagKey, isValidTagId, isValidTagKey, deriveTagRoom, deriveTagKey,
@@ -40,14 +41,6 @@ const URI_PREFIXES = [
 let stylesInjected = false;
 let deniedListenerBound = false;
 
-// Shared claim state. At boot, applyNfcHash() (redeeming a #claim= token) and
-// maybePromptClaim() (polling /api/status) used to run concurrently with no
-// ordering. The status poll could still see claimed=false mid-redemption and
-// open a second claim dialog. This flag is the single source of truth so the
-// prompt backs off while a claim is in flight.
-let claimInProgress = false;
-export function isClaimInProgress() { return claimInProgress; }
-
 export function injectStyles() {
 	if (stylesInjected) return;
 	stylesInjected = true;
@@ -68,7 +61,7 @@ export function injectStyles() {
 		   destructive actions distinct. Buttons align to a shared row. */
 		.ui-btn-primary {
 			background: var(--color-accent, #4f46e5) !important;
-			color: #fff !important; border-color: var(--color-accent, #4f46e5) !important;
+			color: var(--color-on-accent, #fff) !important; border-color: var(--color-accent, #4f46e5) !important;
 		}
 		.ui-btn-primary:hover { background: var(--color-accent-hover, #4338ca) !important; }
 		.ui-btn-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 14px; }
@@ -280,8 +273,22 @@ export function offerTrustNewKey(info) {
 
 // Read whatever link the page was opened with and join the right room.
 // Returns true when a link was present and a join was attempted.
+// Set the moment a link fragment is recognised. maybePromptClaim() runs right
+// after applyNfcHash() in the same tick, and applyNfcHash() strips the fragment
+// first, so without this flag a claim link raced its own /api/status request and
+// could flash the "Claim this node" prompt over a claim that was succeeding.
+let entryHandled = false;
+export function isEntryHandled() { return entryHandled; }
+// True while a #claim= token is being redeemed (the POST is in flight). The
+// claim prompt must stay shut for that whole window, including when a stale
+// /api/status answer (claimed=false) arrives after the claim already started.
+let claimInProgress = false;
+export function isClaimInProgress() { return claimInProgress; }
+export function __resetEntryHandledForTests() { entryHandled = false; }
+
 export async function applyNfcHash() {
 	injectStyles();
+	if (window.location.hash && window.location.hash.length > 1) entryHandled = true;
 
 	// A claim token in the fragment means "I am the person who just deployed
 	// this node". It is consumed here and never stored in the URL.
@@ -296,14 +303,13 @@ export async function applyNfcHash() {
 		}
 	}
 
-	// Standalone owner link: make this device the owner, then stop. No room is
-	// joined, so the secret is not tied to any sticker or room key.
-	const ownerLink = readOwnerLinkSecret();
+	// Owner link: administration only. The master seed is not in it.
+	const ownerLink = readOwnerLink();
 	if (ownerLink) {
-		saveOwnerSecret(ownerLink);
 		stripHash();
-		showBanner(t('restore.link_opened', 'This device is now the owner. Open Settings to administer the node.'));
-		window.dispatchEvent(new CustomEvent('nodecrypt:claimed', { detail: { ok: true } }));
+		saveOwnerSecret(ownerLink);
+		showBanner(t('restore.owner_link_added', 'Owner access added to this device.'));
+		promptSeedIfMissing();
 		return true;
 	}
 
@@ -445,9 +451,7 @@ async function joinFromTag(tagData) {
 // buyer out. It is only shown when the page has no room/tag fragment, so real
 // visitors tapping a tag never see it.
 export async function maybePromptClaim() {
-	// Never open a prompt while a claim token is being redeemed.
-	if (claimInProgress) return;
-	if (window.location.hash) return;
+	if (entryHandled || claimInProgress || window.location.hash) return;
 	let data;
 	try {
 		const res = await fetch('/api/status', { cache: 'no-store' });
@@ -455,8 +459,7 @@ export async function maybePromptClaim() {
 	} catch (e) {
 		return;
 	}
-	// The status request may resolve out of order with the claim POST. Re-check
-	// after the await so a late claimed=false cannot pop a stale dialog.
+	// The status answer can resolve after a claim started: re-check.
 	if (claimInProgress) return;
 	if (!data || document.getElementById('claim-panel')) return;
 	if (data.claimed === true) {
@@ -598,25 +601,6 @@ function readClaimToken() {
 	}
 }
 
-// A pure owner link (#owner=<secret>, no room/tag) makes this device the node
-// owner without joining any room. This is the "owner link" the manual mentions
-// for handing administration to another device. It carries the same credential
-// the owner panel copies, so it must be treated as a secret.
-function readOwnerLinkSecret() {
-	const hash = window.location.hash;
-	if (!hash || hash.length < 2) return null;
-	try {
-		const params = new URLSearchParams(hash.slice(1));
-		// Only a standalone owner link qualifies; tag/room links carrying an
-		// owner= field are handled by their own paths.
-		if (params.has('t') || params.has('room') || params.has('claim')) return null;
-		const v = (params.get('owner') || '').trim();
-		return isValidOwnerSecret(v) ? v : null;
-	} catch (e) {
-		return null;
-	}
-}
-
 // The deploy script prints a one-time claim link. Opening it turns this browser
 // into the node owner, which closes the window where a stranger could claim a
 // freshly deployed node first.
@@ -747,19 +731,13 @@ export function nfcSettingsSectionHtml() {
 			<div id="settings-nfc-qrbox" class="nfc-qr" hidden></div>
 		</div>
 		<div class="settings-section">
-			<div class="settings-section-title">${t('restore.link_title', 'Owner link')}</div>
-			<div class="settings-item-desc">${t('restore.link_desc', 'Open this link on another device to make it the owner. Keep it private.')}</div>
-			<div class="nfc-row">
-				<button type="button" id="settings-owner-link" class="nfc-copy-btn">${t('restore.link_create', 'Create one-time owner link')}</button>
-			</div>
-			<div id="settings-owner-link-box" class="nfc-preview" hidden></div>
-		</div>
-		<div class="settings-section">
 			<div class="settings-section-title">${t('nfc.owner_cred_title', 'Owner credential')}</div>
 			<div class="settings-item-desc nfc-warn">${t('nfc.owner_warn', 'Anyone with this credential can administer this node forever. Never write it to a tag or send it to a group.')}</div>
 			<div class="nfc-row">
 				<button type="button" id="settings-owner-copy" class="nfc-copy-btn">${t('nfc.owner_copy', 'Copy owner credential')}</button>
+				<button type="button" id="settings-owner-link-copy" class="nfc-copy-btn">${t('nfc.owner_link_copy', 'Copy owner link')}</button>
 			</div>
+			<div class="settings-item-desc">${t('nfc.owner_link_note', 'The owner link administers the node only. The master seed that rebuilds your tag links travels only in the encrypted Owner backup.')}</div>
 		</div>
 	`;
 }
@@ -768,6 +746,7 @@ export async function bindNfcSettings(root) {
 	injectStyles();
 	const btn = root ? root.querySelector('#settings-nfc-copy') : null;
 	const ownerBtn = root ? root.querySelector('#settings-owner-copy') : null;
+	const ownerLinkBtn = root ? root.querySelector('#settings-owner-link-copy') : null;
 	const preview = root ? root.querySelector('#settings-nfc-preview') : null;
 	const writeBtn = root ? root.querySelector('#settings-nfc-write') : null;
 	const qrBtn = root ? root.querySelector('#settings-nfc-qr') : null;
@@ -781,6 +760,7 @@ export async function bindNfcSettings(root) {
 	if ((!rd || !rd.roomName) && !isValidOwnerSecret(ownerSec)) {
 		btn.disabled = true;
 		if (ownerBtn) ownerBtn.disabled = true;
+		if (ownerLinkBtn) ownerLinkBtn.disabled = true;
 		if (writeBtn) writeBtn.disabled = true;
 		if (qrBtn) qrBtn.disabled = true;
 		preview.textContent = t('nfc.open_room_first2', 'Open a room first, then come back here.');
@@ -804,56 +784,22 @@ export async function bindNfcSettings(root) {
 
 	// The owner credential is independent of the currently open room and is
 	// deliberately NOT appended to the sticker link any more.
+	if (ownerLinkBtn) {
+		if (ownerSec) {
+			ownerLinkBtn.onclick = async () => {
+				await copy(buildOwnerLink(ownerSec), ownerLinkBtn);
+				setTimeout(() => { ownerLinkBtn.textContent = t('nfc.owner_link_copy', 'Copy owner link'); }, 1600);
+			};
+		} else {
+			ownerLinkBtn.disabled = true;
+		}
+	}
 	if (ownerBtn) {
 		if (ownerSec) {
 			ownerBtn.onclick = () => copy(ownerSec, ownerBtn);
 		} else {
 			ownerBtn.disabled = true;
 			ownerBtn.title = t('nfc.owner_need_link', 'Open your owner link to administer this node.');
-		}
-	}
-
-	// One-time owner link: reveal a standalone #owner= link exactly once. It is
-	// never persisted in the DOM after the user hides it, so a screenshot or a
-	// shoulder-surfer cannot pick it up later.
-	const ownerLinkBtn = root ? root.querySelector('#settings-owner-link') : null;
-	const ownerLinkBox = root ? root.querySelector('#settings-owner-link-box') : null;
-	if (ownerLinkBtn && ownerLinkBox) {
-		if (!ownerSec) {
-			ownerLinkBtn.disabled = true;
-		} else {
-			ownerLinkBtn.onclick = () => {
-				const link = window.location.origin + window.location.pathname + '#owner=' + encodeURIComponent(ownerSec);
-				const hint = document.createElement('div');
-				hint.className = 'settings-item-desc';
-				hint.textContent = t('restore.link_hint', 'Shown once. Copy it now and store it safely.');
-				const row = document.createElement('div');
-				row.className = 'nfc-row';
-				const input = document.createElement('input');
-				input.type = 'text';
-				input.readOnly = true;
-				input.className = 'ui-field';
-				input.value = link;
-				input.style.cssText = 'width:100%;box-sizing:border-box';
-				const copyBtn = document.createElement('button');
-				copyBtn.type = 'button';
-				copyBtn.className = 'nfc-copy-btn';
-				copyBtn.textContent = t('nfc.copy', 'Copy');
-				copyBtn.onclick = () => copy(link, copyBtn);
-				row.append(input, copyBtn);
-				const hide = document.createElement('button');
-				hide.type = 'button';
-				hide.className = 'ui-btn-neutral';
-				hide.textContent = t('restore.link_done', 'Done, hide link');
-				hide.onclick = () => { ownerLinkBox.textContent = ''; ownerLinkBox.hidden = true; };
-				ownerLinkBox.textContent = '';
-				ownerLinkBox.appendChild(hint);
-				ownerLinkBox.appendChild(row);
-				ownerLinkBox.appendChild(hide);
-				ownerLinkBox.hidden = false;
-				input.focus();
-				input.select();
-			};
 		}
 	}
 

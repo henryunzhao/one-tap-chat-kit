@@ -117,6 +117,10 @@ export function bindTagBottleSection(root, rd) {
 				headers: { 'x-device-hash': dh }
 			});
 			const data = await res.json().catch(() => null);
+			if (res.status === 429 || (data && data.error === 'rate_limited')) {
+				say('bottle.table_slow', 'Please wait a moment.');
+				return;
+			}
 			if (!res.ok || !data || !data.ok || !data.bottles || !data.bottles.length) {
 				say('bottle.table_empty_pick', 'No notes at this table right now.');
 				return;

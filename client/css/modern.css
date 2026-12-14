@@ -38,10 +38,7 @@
 	--field-border: #dfe3ee;
 	--field-focus: #ffffff;
 	--muted-label: #8a93a5;
-	--danger-bg: #fff1f3;
-	--danger-text: #d61f45;
-	--success-bg: #e7f6ee;
-	--success-text: #1a7f4b;
+	/* --danger-*, --success-* live in system-ui.css, which owns both colour schemes. */
 }
 
 /* ---------------- Global polish ---------------- */
@@ -214,7 +211,7 @@ body {
 
 .bubble.me {
 	background: linear-gradient(135deg, var(--color-accent, #4f46e5) 0%, color-mix(in srgb, var(--color-accent, #4f46e5) 82%, #1e1b4b) 100%);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 	border-bottom-right-radius: 5px;
 	box-shadow: 0 8px 22px -12px rgba(79, 70, 229, .65);
 }
@@ -497,7 +494,7 @@ body {
 
 /* Destructive / neutral actions use the same shape as primary buttons */
 .ui-btn-danger {
-	background: var(--danger-text) !important;
+	background: var(--danger-solid) !important;
 	color: #fff !important;
 }
 .ui-btn-neutral {
@@ -601,7 +598,7 @@ body {
 	border: 1px solid var(--color-accent);
 	border-radius: var(--radius-control);
 	background: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 	font-size: 13px;
 	font-weight: 600;
 	font-family: inherit;
@@ -710,7 +707,7 @@ body {
 	border: 0;
 	border-radius: var(--radius-control);
 	background: linear-gradient(135deg, var(--color-accent, #4f46e5), color-mix(in srgb, var(--color-accent, #4f46e5) 82%, #1e1b4b));
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 	font-family: inherit;
 	font-size: 15px;
 	font-weight: 650;
@@ -896,7 +893,7 @@ body {
 
 .app-dialog-btn-primary {
 	background: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 }
 
 .app-dialog-btn-primary:hover { background: var(--color-accent-hover); }

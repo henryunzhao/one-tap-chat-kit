@@ -394,7 +394,7 @@
 
 <div class="notice" id="browserNotice">
   <div class="notice-inner">
-    <button class="notice-close" aria-label="Dismiss" onclick="document.getElementById('browserNotice').classList.add('hidden')">&times;</button>
+    <button class="notice-close" id="browserNoticeClose" type="button" aria-label="Dismiss" data-i18n-aria="notice_dismiss">&times;</button>
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 8v5m0 3.5h.01M10.3 3.8 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.8a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
     <div>
       <strong data-i18n="notice_title">Open this page in Safari or Chrome</strong>
@@ -621,6 +621,7 @@
       pill: 'Free tier · No card needed',
       nav_guide: 'Setup guide',
       notice_title: 'Open this page in Safari or Chrome',
+      notice_dismiss: 'Dismiss',
       notice_body: 'Built-in browsers inside WeChat, TikTok, Instagram and other apps can lose your login during deployment. Tap the menu and choose “Open in Safari” or “Open in Chrome” first.',
       eyebrow: 'Self-hosted NFC chat · Setup guide',
       hero_h1: 'Your private chat,<br><em>one tap away.</em>',
@@ -689,8 +690,9 @@
       pill: 'Cloudflare 免费额度 · 无需绑卡',
       nav_guide: '部署指南',
       notice_title: '请先在 Safari 或 Chrome 浏览器中打开本页',
+      notice_dismiss: '关闭提示',
       notice_body: '微信、抖音、小红书等 App 内置浏览器在跳转授权时容易丢失登录状态。请点击右上角菜单，选择“在浏览器中打开”或“在 Safari 中打开”。',
-      eyebrow: '车主私有化 NFC 聊天 · 自助部署引导',
+      eyebrow: '私有化 NFC 聊天 · 自助部署引导',
       hero_h1: '你的私密对话，<br><em>碰一下就直达。</em>',
       hero_lede: '将端到端加密聊天室部署到你自己的免费 Cloudflare 账号中。无需维护服务器、零月费，全程约 5 分钟即可完成。',
       btn_deploy: '一键部署到 Cloudflare',
@@ -768,6 +770,10 @@
       var k = el.getAttribute('data-i18n-html');
       if (dict[k] !== undefined) el.innerHTML = dict[k];
     });
+    document.querySelectorAll('[data-i18n-aria]').forEach(function (el) {
+      var k = el.getAttribute('data-i18n-aria');
+      if (dict[k] !== undefined) el.setAttribute('aria-label', dict[k]);
+    });
     updateDeployNote();
   }
 
@@ -844,6 +850,13 @@
 
   applyLang(curLang);
 })();
+
+  (function () {
+    var close = document.getElementById('browserNoticeClose');
+    if (close) close.addEventListener('click', function () {
+      document.getElementById('browserNotice').classList.add('hidden');
+    });
+  })();
 </script>
 </body>
 </html>

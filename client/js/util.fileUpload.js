@@ -19,6 +19,8 @@ let uploadModal = null;
 let selectedFiles = new Map();
 let fileIdCounter = 0;
 let onSendCallback = null;
+let lastFocus = null;          // where focus returns when the dialog closes
+let escHandler = null;
 
 // Listen for language changes to update modal text
 // 监听语言变更以更新模态框文本
@@ -94,12 +96,15 @@ function generateFileId() {
 // 创建文件上传模态框
 function createUploadModal() {
 	const modal = createElement('div', {
-		class: 'file-upload-modal'
+		class: 'file-upload-modal',
+		role: 'dialog',
+		'aria-modal': 'true',
+		'aria-labelledby': 'file-upload-title'
 	}, `
 		<div class="file-upload-overlay"></div>		<div class="file-upload-container">
 			<div class="file-upload-header">
-				<h3>${t('file.upload_files', 'Upload Files')}</h3>
-				<button class="file-upload-close">&times;</button>
+				<h3 id="file-upload-title">${t('file.upload_files', 'Upload Files')}</h3>
+				<button class="file-upload-close" type="button" aria-label="${t('file.cancel', 'Cancel')}">&times;</button>
 			</div>
 			<div class="file-upload-content">				<div class="file-drop-zone" id="file-drop-zone">
 					<div class="file-drop-icon">📁</div>
@@ -137,15 +142,24 @@ export function showFileUploadModal(onSend) {
 
 	onSendCallback = onSend;
 	selectedFiles.clear();
+	if (!lastFocus) lastFocus = document.activeElement;
 	
 	uploadModal = createUploadModal();
 	document.body.appendChild(uploadModal);
 	
 	setupModalEvents();
+
+	// Esc closes the dialog; focus starts inside it and returns afterwards.
+	if (escHandler) document.removeEventListener('keydown', escHandler);
+	escHandler = (e) => { if (e.key === 'Escape') hideUploadModal(); };
+	document.addEventListener('keydown', escHandler);
 	
 	// Focus and animation
 	setTimeout(() => {
+		if (!uploadModal) return;
 		addClass(uploadModal, 'show');
+		const first = uploadModal.querySelector('.file-browse-btn');
+		if (first && first.focus) first.focus();
 	}, 10);
 }
 
@@ -155,6 +169,10 @@ function hideUploadModal() {
 	if (!uploadModal) return;
 	
 	removeClass(uploadModal, 'show');
+	if (escHandler) { document.removeEventListener('keydown', escHandler); escHandler = null; }
+	const returnTo = lastFocus;
+	lastFocus = null;
+	if (returnTo && returnTo.focus && document.contains(returnTo)) { try { returnTo.focus(); } catch (e) { /* ignore */ } }
 	setTimeout(() => {
 		if (uploadModal && uploadModal.parentNode) {
 			document.body.removeChild(uploadModal);

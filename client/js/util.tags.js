@@ -66,28 +66,17 @@ export const ROTATION_MODES = ['fixed', 'daily', 'weekly'];
 export const FLOW_GROUP_LS = 'chat.flow.group.v1';
 export const FLOW_TAG_LS = 'chat.flow.tag.v1';
 
-// Per-tab flow context.
-// ---------------------
-// localStorage is shared by every tab of the same origin. With two NFC tags
-// open side by side, tab B overwriting the shared tag/group made tab A poll the
-// wrong shelf and decrypt with the wrong key. The current table is per-tab
-// state, so sessionStorage is authoritative and localStorage is only a fallback
-// for browsers that block sessionStorage. The owner's master seed stays in
-// localStorage (it is intentionally shared) and is unaffected by this change.
-function flowRead(key) {
-	try {
-		const s = sessionStorage.getItem(key);
-		if (s) return s;
-	} catch (e) {}
+// Each browser tab keeps its own table in sessionStorage. localStorage is only a
+// fallback for a tab that has not seen a tag link itself (for example the owner
+// opening Settings), so two tabs on two different tags never read each other.
+function readCtx(key) {
+	try { const v = sessionStorage.getItem(key); if (v) return v; } catch (e) {}
 	try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
 }
-function flowWrite(key, value) {
-	let stored = false;
-	try { sessionStorage.setItem(key, value); stored = true; } catch (e) {}
-	// Mirror to localStorage so callers that only read the legacy store (and
-	// older tabs) still see the value. sessionStorage wins on read.
+export function writeFlowCtx(key, value) {
+	if (!value) return;
+	try { sessionStorage.setItem(key, value); } catch (e) {}
 	try { localStorage.setItem(key, value); } catch (e) {}
-	return stored;
 }
 
 export function currentFlowGroup() {
@@ -95,7 +84,7 @@ export function currentFlowGroup() {
 		const m = /[#&]g=([A-Za-z0-9_-]{8,64})/.exec(window.location.hash || '');
 		if (m) return m[1];
 	} catch (e) {}
-	return flowRead(FLOW_GROUP_LS);
+	return readCtx(FLOW_GROUP_LS);
 }
 
 // applyNfcHash() strips the fragment as soon as it has been read, so the flow
@@ -103,18 +92,8 @@ export function currentFlowGroup() {
 // sees an empty hash and bottles silently never appear.
 export function cacheFlowContext(data) {
 	if (!data) return;
-	try {
-		if (data.tagId) flowWrite(FLOW_TAG_LS, data.tagId);
-		if (data.flowGroup) flowWrite(FLOW_GROUP_LS, data.flowGroup);
-	} catch (e) {}
-}
-
-// Owner-side writers must also respect per-tab precedence, otherwise a group
-// derived from the master seed would land only in the shared store and be
-// shadowed by a stale session value in this tab.
-export function setFlowGroup(value) {
-	if (!value) return;
-	try { flowWrite(FLOW_GROUP_LS, value); } catch (e) {}
+	if (data.tagId) writeFlowCtx(FLOW_TAG_LS, data.tagId);
+	if (data.flowGroup) writeFlowCtx(FLOW_GROUP_LS, data.flowGroup);
 }
 
 // The flow table is the tag the visitor entered through. The fragment wins
@@ -124,7 +103,7 @@ export function currentFlowTag() {
 		const m = /[#&]t=([A-Za-z0-9_-]{4,24})/.exec(window.location.hash || '');
 		if (m) return m[1];
 	} catch (e) {}
-	return flowRead(FLOW_TAG_LS);
+	return readCtx(FLOW_TAG_LS);
 }
 
 // Build the link that gets written to the tag. The version is part of the

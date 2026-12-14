@@ -515,19 +515,16 @@ export function handleClientMessage(idx, msg) {
 			}
 		}
 
-		// Part 2: Handle UI interaction (rendering in active room, or unread count in inactive room)
-		if (activeRoomIndex === idx) {
-			// If it's the active room, delegate to util.file.js to handle UI and file transfer state.
-			// This applies to all file-related messages (file_start, file_volume, file_end, etc.)
-			if (window.handleFileMessage) {
-				window.handleFileMessage(msg.data, msgType.includes('_private'));
-			}
-		} else {
-			// If it's not the active room, only increment unread count for 'file_start' messages.
-			if (msgType === 'file_start' || msgType === 'file_start_private') {
-				newRd.unreadCount = (newRd.unreadCount || 0) + 1;
-				renderRooms(activeRoomIndex);
-			}
+		// Part 2: Collect the file data, and draw it only when this room is on screen.
+		// Volumes that arrive for a room the person is not looking at must still be
+		// stored, or the file would never complete in that room.
+		const roomOnScreen = activeRoomIndex === idx;
+		if (window.handleFileMessage) {
+			window.handleFileMessage(msg.data, msgType.includes('_private'), roomOnScreen);
+		}
+		if (!roomOnScreen && (msgType === 'file_start' || msgType === 'file_start_private')) {
+			newRd.unreadCount = (newRd.unreadCount || 0) + 1;
+			renderRooms(activeRoomIndex);
 		}
 		return; // File messages are fully handled.
 	}

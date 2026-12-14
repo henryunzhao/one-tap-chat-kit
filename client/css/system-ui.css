@@ -23,6 +23,8 @@
 	--color-danger: #ff3b30;
 	--color-private: #af52de;
 	--color-private-soft: #f4e8fb;
+	--sys-private-bubble: color-mix(in srgb, var(--color-private) 82%, #000);
+	--sys-private-tint: color-mix(in srgb, var(--color-private) 14%, #fff);
 	--muted-label: #6e6e73;
 	--field-bg: #f5f5f7;
 	--field-border: transparent;
@@ -80,8 +82,22 @@
 	--sys-banner: rgba(28, 28, 30, .92);
 }
 
+/* Status colours for badges and warnings. Solid danger buttons use a fixed red
+   so white text stays readable in both schemes. */
+:root {
+	--danger-bg: #fff1f3;
+	--danger-text: #d61f45;
+	--danger-solid: #d61f45;
+	--success-bg: #e7f6ee;
+	--success-text: #1a7f4b;
+}
+
 @media (prefers-color-scheme: dark) {
 	:root {
+		--danger-bg: rgba(255, 69, 58, .18);
+		--danger-text: #ff8a80;
+		--success-bg: rgba(48, 209, 88, .16);
+		--success-text: #5be584;
 		--color-bg: #000000;
 		--color-surface: #1c1c1e;
 		--color-surface-alt: #1c1c1e;
@@ -94,6 +110,7 @@
 		--color-danger: #ff453a;
 		--color-private: #bf5af2;
 		--color-private-soft: rgba(191, 90, 242, .22);
+		--sys-private-tint: color-mix(in srgb, var(--color-private) 26%, #1c1c1e);
 		--muted-label: #98989d;
 		--field-bg: #2c2c2e;
 		--field-focus: #000000;
@@ -158,7 +175,7 @@ body { font-size: 15px; letter-spacing: 0; -webkit-font-smoothing: antialiased; 
 .member:hover { background: var(--sys-hover); }
 
 /* ---- Conversation ---- */
-.chat-area { background: var(--sys-chat-bg); background-image: none; padding: 20px 24px 12px; }
+.chat-area { background: var(--sys-chat-bg); background-image: none; }
 .bubble {
 	font-size: 15px; line-height: 1.4; padding: 8px 13px 8px; margin-bottom: 4px;
 	border-radius: var(--radius-bubble); box-shadow: none; letter-spacing: 0;
@@ -168,7 +185,6 @@ body { font-size: 15px; letter-spacing: 0; -webkit-font-smoothing: antialiased; 
 .bubble-meta { font-size: 10.5px; letter-spacing: 0; margin-top: 2px; opacity: 1; }
 .bubble.me .bubble-meta { color: color-mix(in srgb, var(--color-on-accent) 75%, transparent); }
 .bubble.other .bubble-meta { color: var(--sys-meta); }
-.bubble.private-message { outline: 0; box-shadow: inset 0 0 0 2px var(--color-private); }
 .bubble-other-wrap { margin-bottom: 6px; }
 .bubble-other-wrap > .avatar { width: 28px; height: 28px; flex-basis: 28px; margin-right: 8px; margin-top: 0; box-shadow: none; }
 .bubble-other-name { font-size: 11.5px; font-weight: 500; color: var(--sys-meta); margin: 0 0 2px 12px; }
@@ -179,7 +195,7 @@ body { font-size: 15px; letter-spacing: 0; -webkit-font-smoothing: antialiased; 
 .bubble-img { border-radius: 14px; }
 
 /* ---- Composer ---- */
-.chat-input-area { background: var(--sys-chat-bg); padding: 8px 20px 16px; }
+.chat-input-area { background: var(--sys-chat-bg); }
 .chat-input-wrapper::before { border: 1px solid var(--sys-hairline); border-radius: 22px; box-shadow: none; background: var(--sys-chat-bg); }
 .new-message-wrapper { align-items: center; padding: 4px 8px; }
 .input-message-input, .input-field-placeholder { font-size: 15px; line-height: 22px; }
@@ -246,6 +262,53 @@ body { font-size: 15px; letter-spacing: 0; -webkit-font-smoothing: antialiased; 
 .file-drop-zone:hover, .file-drop-zone.drag-over { background: var(--sys-field-hover); border-color: var(--color-accent); }
 .file-upload-cancel-btn { background: var(--color-fill); color: var(--color-label); border-color: transparent; }
 .file-upload-cancel-btn:hover { background: var(--sys-field-hover); }
-.file-upload-modal { background: var(--color-surface); color: var(--color-label); }
+.file-upload-container { background: var(--color-surface); color: var(--color-label); }
 
 .nfc-warn { color: var(--sys-danger) !important; }
+
+/* ======================================================================
+   4.3.9 - layout and contrast fixes found in review
+   ====================================================================== */
+
+/* Chat spacing. Desktop and phone are separate rules so this file can no longer
+   overwrite the phone layer: the fixed message bar needs the clearance. */
+@media (min-width: 769px) {
+	.chat-area { padding: 20px 24px 12px; }
+	.chat-input-area { padding: 8px 20px 16px; }
+}
+@media (max-width: 768px) {
+	.chat-area { padding: 18px 16px calc(96px + env(safe-area-inset-bottom)); }
+	.chat-input-area { padding: 8px 14px calc(12px + env(safe-area-inset-bottom)); }
+	.flip-card-front, .flip-card-back { padding: 28px 24px 24px; }
+}
+@media (max-width: 360px) {
+	.flip-card-front, .flip-card-back { padding: 24px 20px 20px; }
+}
+
+/* A file card inside my own (accent-coloured) bubble sits on a light field, so
+   its text must use the field's ink, not the bubble's white. */
+.bubble.me .file-message { color: var(--sys-text); }
+.bubble.me .file-message .file-name { color: var(--sys-text); }
+.bubble.me .file-message .file-meta,
+.bubble.me .file-message .file-status { color: var(--sys-sub); }
+
+/* Private messages: one solid purple, no gradient and no second ring. */
+.bubble.me.private-message,
+.bubble.other.private-message { background: var(--sys-private-bubble); color: #fff; box-shadow: none; outline: 0; }
+
+/* Private mode composer: tinted field that follows light/dark. */
+.chat-input-area.private-mode .chat-input-wrapper::before { background: var(--sys-private-tint); }
+
+/* Login screen: scrolls when the screen is short (small phones, landscape, keyboard).
+   Auto margins keep it centred when it fits and top-aligned when it does not. */
+.login-container { justify-content: flex-start; height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.login-container > :first-child { margin-top: auto; }
+.login-container > :last-child { margin-bottom: auto; }
+
+/* The upload modal root is only the full-screen layer; the card is
+   .file-upload-container. Border, radius and shadow belong to the card. */
+.file-upload-modal { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+
+/* Meta line never wraps; a message left for later carries a longer one. */
+.bubble-meta { white-space: nowrap; }
+.bubble.bubble-note { min-width: 150px; }

@@ -88,6 +88,9 @@ export function setupImagePaste(inputSelector) {
 
 		const hasText = input.innerText.trim().length > 0;
 		const hasImages = currentImageDatas.length > 0;
+		// Browsers leave a lone <br> behind when the last character is deleted; that
+		// defeats the CSS :empty rule and the placeholder never comes back.
+		if (!hasText && input.childNodes.length && Array.from(input.childNodes).every((n) => n.nodeName === 'BR')) input.replaceChildren();
 
 		if (hasText || hasImages) {
 			placeholder.style.opacity = '0';

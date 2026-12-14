@@ -6,6 +6,7 @@ import {
 	LIMITS, sanitizeTagInput, currentDayIndex, isDayIndexValid,
 	tagRoomName, isTagOpen, DEFAULT_BRAND, sanitizeBrand
 } from './config.js';
+import { createLimiter, admit } from './limiter.js';
 
 // A self-hosted, end-to-end encrypted chat node.
 //
@@ -58,11 +59,6 @@ const ALARM_INTERVAL_MS = 6 * 3600 * 1000;
 const BOTTLE_IP_RL_MS = 10 * 1000;
 const BOTTLE_IP_MAX_PER_TAG = 5;
 
-// Read-path guards. Pollers run every 30s, so a generous per-minute ceiling
-// stops a stranger hammering the DO without touching legitimate visitors.
-const GET_RL_WINDOW_MS = 60 * 1000;
-const GET_RL_MAX = 30;
-
 // Claim-token guessing guard: failed attempts per address and for the node.
 const CLAIM_FAIL_WINDOW_MS = 10 * 60 * 1000;
 const CLAIM_FAIL_MAX_PER_IP = 6;
@@ -87,6 +83,13 @@ const FLOW_PER_DEVICE_DAY = 3;
 const FLOW_PER_IP_DAY = 24;
 const FLOW_MAX_ROUND = 3;
 
+// Read endpoints are public, so they are rate limited too. A normal client
+// polls the flow every 30 s (2 requests/min); these ceilings leave plenty of
+// room for a shared venue Wi-Fi while stopping a loop from hammering storage.
+const GET_WINDOW_MS = 60 * 1000;
+const GET_PER_DEVICE_MIN = 12;
+const GET_PER_IP_MIN = 90;
+
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' };
 
 function json(body, status) {
@@ -94,17 +97,35 @@ function json(body, status) {
 }
 
 const MAX_JSON_BYTES = 64 * 1024;
-const utf8 = new TextEncoder();
 
+// Read a JSON body with a hard cap on real UTF-8 bytes. Content-Length can be
+// absent or wrong (chunked uploads), so the body is counted as it streams and
+// the read is abandoned the moment it goes over.
 async function readJson(request, maxBytes = MAX_JSON_BYTES) {
 	try {
 		const cl = Number(request.headers.get('content-length') || 0);
 		if (cl && cl > maxBytes) return null;
-		const text = await request.text();
+		let text = '';
+		if (request.body && typeof request.body.getReader === 'function') {
+			const reader = request.body.getReader();
+			const decoder = new TextDecoder();
+			let total = 0;
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				total += value.byteLength;
+				if (total > maxBytes) {
+					try { await reader.cancel(); } catch (e) { /* already closed */ }
+					return null;
+				}
+				text += decoder.decode(value, { stream: true });
+			}
+			text += decoder.decode();
+		} else {
+			text = await request.text();
+			if (new TextEncoder().encode(text).length > maxBytes) return null;
+		}
 		if (!text) return null;
-		// Count bytes, not UTF-16 code units. A 32 KB body of CJK text is ~96 KB
-		// on the wire; measuring .length let such bodies through the gate.
-		if (utf8.encode(text).length > maxBytes) return null;
 		return JSON.parse(text);
 	} catch (e) {
 		return null;
@@ -142,17 +163,12 @@ export default {
 		}
 
 		if (url.pathname.startsWith('/api/')) {
-			// Both writes and bottle/flow reads need the real client IP for
-			// rate limiting. GET reads used to pass through with no x-node-ip,
-			// so their limiters could never see an address.
-			const needsIp = (url.pathname === '/api/flow' || url.pathname === '/api/bottle' || url.pathname === '/api/claim') ||
-				(request.method === 'POST');
-			if (needsIp) {
-				const headers = new Headers(request.headers);
-				headers.set('x-node-ip', request.headers.get('CF-Connecting-IP') || 'unknown');
-				return stub.fetch(new Request(request, { headers }));
-			}
-			return stub.fetch(request);
+			// Every API request, whatever the method, reaches the Durable Object
+			// with the address Cloudflare saw. Whatever a browser sent under this
+			// header name is overwritten, so it can neither dodge nor frame an IP.
+			const headers = new Headers(request.headers);
+			headers.set('x-node-ip', request.headers.get('CF-Connecting-IP') || 'unknown');
+			return stub.fetch(new Request(request, { headers }));
 		}
 
 		const assetRes = await env.ASSETS.fetch(request);
@@ -240,8 +256,6 @@ export class ChatRoom {
 					if (!v || now - (v.ts || 0) > CLAIM_FAIL_WINDOW_MS) stale.push(key);
 				} else if (prefix === 'flowrl:' || prefix === 'flowipl:' || prefix === 'flowthread:') {
 					if (!v || now - (v.ts || 0) > FLOW_DAY_MS) stale.push(key);
-				} else if (prefix === 'getrl:') {
-					if (!v || now - (v.ts || 0) > GET_RL_WINDOW_MS) stale.push(key);
 				} else if (!v || now - (v.ts || Number(v)) > (prefix === 'bottle:' ? BOTTLE_TTL_MS : 60 * 1000)) {
 					stale.push(key);
 				}
@@ -827,6 +841,7 @@ export class ChatRoom {
 			connection: connection,
 			seen: getTime(),
 			ip: ip,
+			limiter: createLimiter(getTime()),
 			isOwner: false,
 			deviceId: '',
 			key: null,
@@ -853,7 +868,18 @@ export class ChatRoom {
 				return;
 			}
 
-			this.clients[clientId].seen = getTime();
+			const nowMs = getTime();
+			this.clients[clientId].seen = nowMs;
+
+			// Flood guard (see limiter.js): drop first, disconnect only on sustained abuse.
+			const verdict = admit(this.clients[clientId].limiter, message.length, nowMs);
+			if (verdict !== 'ok') {
+				if (verdict === 'close') {
+					logEvent('flood-close', clientId, 'info');
+					this.closeConnection(connection, 1008, 'rate_limited');
+				}
+				return;
+			}
 
 			if (message === 'ping') {
 				this.sendMessage(connection, 'pong');
@@ -1179,30 +1205,31 @@ export class ChatRoom {
 		return tag;
 	}
 
-	// Shared GET limiter. Keyed by IP hash + endpoint + tag so one visitor
-	// polling normally never trips it, while a hammering address is cut off.
-	async getRateLimited(scope, request) {
-		try {
-			const rawIp = String((request && request.headers && request.headers.get('x-node-ip')) || '').slice(0, 64);
-			if (!rawIp || rawIp === 'unknown') return false; // no IP signal: skip
-			const ipHash = (sha256Hex('getip|' + rawIp) || '').slice(0, 16);
-			const key = 'getrl:' + scope + ':' + ipHash;
-			const now = Date.now();
-			const rec = (await this.state.storage.get(key)) || { n: 0, ts: now };
-			if (now - (rec.ts || 0) > GET_RL_WINDOW_MS) { rec.n = 0; rec.ts = now; }
-			if (rec.n >= GET_RL_MAX) return true;
-			rec.n = (rec.n || 0) + 1;
-			await this.state.storage.put(key, rec);
-			return false;
-		} catch (e) {
-			return false; // limiter failure must not break reads
-		}
+	// Fixed one-minute window counter. Returns true when the caller is over the
+	// limit. Keys carry only hashes; the alarm sweep drops them after a minute.
+	async overGetLimit(kind, rawKey, max) {
+		const raw = String(rawKey || '');
+		if (!raw || raw === 'unknown') return false;
+		const now = Date.now();
+		const key = 'getrl:' + kind + ':' + (sha256Hex('getrl|' + kind + '|' + raw) || '').slice(0, 16);
+		const rl = (await this.state.storage.get(key)) || { n: 0, ts: now };
+		if (now - (rl.ts || 0) > GET_WINDOW_MS) { rl.n = 0; rl.ts = now; }
+		rl.n += 1;
+		await this.state.storage.put(key, rl);
+		return rl.n > max;
 	}
 
 	async handleBottleGet(url, request) {
 		const tagId = String(url.searchParams.get('tag') || '').slice(0, 24);
 		if (!LIMITS.tagIdPattern.test(tagId)) return json({ ok: false, error: 'bad_tag' }, 400);
-		if (await this.getRateLimited('bottle', request)) return json({ ok: false, error: 'rate_limited' }, 429);
+		if (request) {
+			const ip = String(request.headers.get('x-node-ip') || '').slice(0, 64);
+			const dhRaw = String(url.searchParams.get('dh') || '').slice(0, 64);
+			if (await this.overGetLimit('bottle-ip', ip, GET_PER_IP_MIN)
+				|| await this.overGetLimit('bottle-dh', dhRaw, GET_PER_DEVICE_MIN)) {
+				return json({ ok: false, error: 'rate_limited' }, 429);
+			}
+		}
 		if (!await this.loadBottleTag(tagId)) return json({ ok: false, error: 'not_found' }, 404);
 		const dh = String(url.searchParams.get('dh') || '').slice(0, 64);
 		const list = await this.state.storage.list({ prefix: 'bottle:' + tagId + ':' });
@@ -1309,7 +1336,13 @@ export class ChatRoom {
 		const dh = String(url.searchParams.get('dh') || '').slice(0, 64);
 		if (!LIMITS.tagIdPattern.test(tagId)) return json({ ok: false, error: 'bad_tag' }, 400);
 		if (!/^[A-Za-z0-9_-]{8,64}$/.test(dh)) return json({ ok: false, error: 'bad_device' }, 400);
-		if (await this.getRateLimited('flow', request)) return json({ ok: false, error: 'rate_limited' }, 429);
+		if (request) {
+			const ip = String(request.headers.get('x-node-ip') || '').slice(0, 64);
+			if (await this.overGetLimit('flow-ip', ip, GET_PER_IP_MIN)
+				|| await this.overGetLimit('flow-dh', dh, GET_PER_DEVICE_MIN)) {
+				return json({ ok: false, error: 'rate_limited' }, 429);
+			}
+		}
 		const access = await this.checkTagAccess(tagId, dh);
 		if (!access.ok) return json({ ok: false, error: access.error }, access.status);
 		const now = Date.now();

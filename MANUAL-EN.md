@@ -58,21 +58,22 @@ deploy the fork. If you deploy somebody else's repository, you get a node that
 someone else can change.
 
 1. Fork the repository on GitHub.
-2. Open the setup page that came with the kit, or the README of your fork, and
-   click **Deploy to Cloudflare**.
-3. Sign in to Cloudflare and GitHub, and click **Authorize** when asked.
-4. Leave every field on the setup screen as it is and click **Deploy**.
-5. When it finishes, Cloudflare shows a `*.workers.dev` address. That is your
-   chat node.
+2. Open the setup page that came with the kit. It shows a one-time
+   `CLAIM_TOKEN` (press **New key** for a different one). Copy it.
+3. Click **Deploy to Cloudflare** (on the setup page or in the README of your
+   fork). Sign in to Cloudflare and GitHub, and click **Authorize** when asked.
+4. On the setup screen, paste the token into the `CLAIM_TOKEN` field. Leave
+   every other field as it is and click **Deploy**.
+5. When it finishes, Cloudflare shows a `*.workers.dev` address. Open it and
+   paste the same token into the claim box. That is your chat node, now yours.
 
 If Cloudflare asks you to choose a `workers.dev` name (new accounts only), pick
 any name and continue.
 
-> If you deploy with the Deploy button or by hand rather than with `deploy.cmd`,
-> you must set a `CLAIM_TOKEN` variable yourself and then paste that token into
-> the claim field shown on your new node. Without it the node refuses to be
-> claimed, which stops a stranger taking over a freshly published node. The
-> token is redeemed once and exchanged for a random owner key. See "If you
+> The claim key is what stops a stranger taking over a freshly published node.
+> Without a `CLAIM_TOKEN` the node refuses to be claimed. The token is redeemed
+> once and exchanged for a random owner key. If you deploy by hand rather than
+> with the Deploy button or `deploy.cmd`, set `CLAIM_TOKEN` yourself. See "If you
 > deployed by hand" below.
 
 ### Alternative: deploy from your computer
@@ -175,11 +176,18 @@ on this device** on each device you own.
 
 ### Back up the owner file first
 
-**Owner backup** lets you download the master seed and owner secret as one
+**Owner backup** lets you download the master seed and owner key as one
 encrypted JSON file. Choose a passphrase of at least 8 characters and store the
 file away from the device. The seed rebuilds every sticker link; without it you
-must rewrite all stickers. Use **Restore from backup** after a new phone or a
-cleared browser.
+must rewrite all stickers. The file is protected with PBKDF2-SHA-256 (600,000
+rounds); backups made by earlier versions still open.
+
+**On a new phone or after clearing the browser:** open your node and tap
+**Node owner? Restore access** under the login form (it appears only on a claimed
+node, on a device that is not yet the owner). Choose the backup file, enter the
+passphrase, done. You can also copy an **owner link** (Settings → Owner
+credential → Copy owner link) on a device that is already the owner, and
+open it once on the new device. Treat that link like a password.
 
 ---
 
@@ -231,12 +239,15 @@ Per tag you choose:
 | **New room every day** | The default. A fresh room each day |
 | **New room every week** | A fresh room every 7 days |
 | **One room, never rotates** | Classic behaviour: one permanent room |
-| **How many days a room stays open** | `1` = today's room only. `0` = rooms never expire |
+| **How many days a room stays open** | Counted in rotation periods: `1` = the current period only (today for daily, this week for weekly). `0` = rooms never expire |
 | **Turn off / Turn on** | Disable a tag without deleting it. Written links stop working while it is off |
 | **Delete** | Remove the tag for good. Already-written links stop working |
 
-The day boundary follows your own timezone and can be shifted with a rollover
-hour, so a room does not split in the middle of your working day.
+The day boundary uses a **fixed UTC offset** (taken from the device you saved the
+tag on) and can be shifted with a rollover hour, so a room does not split in the
+middle of your working day. It is not a named timezone and does **not** follow
+daylight saving: after the clocks change, the boundary and the opening hours
+below sit one hour off from local time until you adjust them.
 
 ### Tag rules that decide whether this feels like magic or like a broken product
 
@@ -260,7 +271,7 @@ no automatic keyword filtering — use the four controls in the admin panel
 (delete one, ban a device hash, pause this table, disable this tag) and opt-in
 reports.
 
-In a tag row you can set **opening and closing times** in your local timezone.
+In a tag row you can set **opening and closing times** (fixed UTC offset, no automatic daylight saving).
 Leave both blank for 24/7. Outside those hours a tap shows a clear message
 instead of opening the room. Hotels and 24-hour venues should leave it blank.
 Resetting a link increments its version and invalidates the printed sticker;
@@ -419,6 +430,9 @@ operates a service is the one who answers for how it is used.
 | "This node does not allow that room" | The node has an allow-list (`ALLOWED_ROOMS`) and the room is not on it |
 | "This tag link is not valid" | The room name or password on the tag is longer than 15 characters. Shorten it and rewrite the tag |
 | "Could not join — check the link on your tag" | The link on the tag is truncated. Rewrite it |
+| "Files are limited to 25 MB per transfer" | One transfer holds up to 25 MB and 100 files. Send big files in parts, or share them another way |
+| "File not sent" | The connection dropped while sending, or the room grew mid-transfer. Check the connection and send again. The card shows **Failed** |
+| A file card says **Incomplete** | The sender stopped or lost connection and nothing arrived for five minutes. Ask them to send it again |
 | The room loads but is empty | The other person has not tapped yet, or they are on a different node URL |
 | Someone joined but messages never arrive | One side is on a network that blocks WebSockets (rare corporate Wi-Fi). Try mobile data |
 | No tap alert arrived | `NOTIFY_WEBHOOK_URL` is unset, the webhook service rejected the POST, or the same room was already alerted within the last 10 minutes |
@@ -483,15 +497,18 @@ deletes it straight away. It needs a room password of at least 8 characters.
 Photos and files are live only. The server can see that a note exists and how
 big it is, not what it says.
 
-**Lost your owner access?** First restore your encrypted Owner backup in
-Settings (Node administration → Owner backup). That brings back both your
-admin access and your tag links.
+**Lost your owner access?** First restore your encrypted Owner backup: open the
+node and tap **Node owner? Restore access** under the login form (or use Node
+administration → Owner backup → Restore from backup if you are already inside).
+That brings back both your admin access and your tag links.
 
 If you have no backup, you can take the node back from the Cloudflare
 dashboard: open your Worker → Settings → Variables and set **both** a new
 `CLAIM_TOKEN` (at least 20 random letters and digits) **and** a new
 `RESET_OWNER` value, then deploy. The node becomes unclaimed again; open the
-page and enter the new token in the claim box. A claim token only works once,
+page and enter the new token in the claim box. If you deploy with `deploy.cmd`,
+delete the old `claim-token.txt` first so you do not confuse it with the new
+token. A claim token only works once,
 so an old one never works again. Tags written with a master seed you no longer
 have cannot be recovered — this is why the backup matters.
 

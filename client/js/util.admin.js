@@ -14,10 +14,11 @@ import { showAlert, showConfirm } from './util.dialog.js';
 import {
 	newTagId, buildTagLink, isValidTagId, isValidTagKey, deriveTagKey
 } from './util.tags.js';
-import { getMasterSeed, hasMasterSeed, setMasterSeed, isValidMasterSeed } from './util.seed.js';
+import { getMasterSeed, hasMasterSeed } from './util.seed.js';
+import { applyOwnerBackup, openRestoreDialog } from './util.restore.js';
 import { ensureOwnerFlowGroup } from './util.flow.js';
 import { getOwnerSecret, saveOwnerSecret, isValidOwnerSecret } from './util.roomkeys.js';
-import { createOwnerBackup, readOwnerBackup } from './util.backup.js';
+import { createOwnerBackup } from './util.backup.js';
 import { brand, applyBrandToDocument, onBrandChange } from './util.brand.js';
 
 let panelRoot = null;
@@ -184,6 +185,7 @@ function tagsBlock(tags) {
 
 	const create = button(t('admin.tag_create', 'Create a tag'), 'ui-btn-primary');
 	create.onclick = async () => {
+		if (tags.length && !(await requireSeed())) return;
 		let backupDone = false;
 		try { backupDone = localStorage.getItem('nfc_backup_done') === '1'; } catch (e) {}
 		if (!tags.length && !backupDone) {
@@ -226,6 +228,16 @@ function tagsBlock(tags) {
 	return wrap;
 }
 
+// Without the master seed, getMasterSeed() would silently invent a NEW one and
+// every link derived from it would differ from the stickers already printed.
+// A device that administers existing tags but has no seed must restore first.
+async function requireSeed() {
+	if (hasMasterSeed()) return true;
+	await showAlert(t('admin.seed_missing', 'This device does not have your master seed. Restore your Owner backup first, otherwise new links will not match the stickers you already printed.'));
+	openRestoreDialog();
+	return false;
+}
+
 function tagRow(tag, url, isNew) {
 	const row = el('div', 'settings-item');
 	row.style.cssText = 'display:block;padding:10px 0;border-top:1px solid #e5e5ea;';
@@ -251,7 +263,9 @@ function tagRow(tag, url, isNew) {
 	const link = el('div', 'nfc-preview');
 	link.textContent = url || t('admin.link_rebuilding', 'Rebuilding link…');
 	row.appendChild(link);
-	if (!url) {
+	if (!url && !hasMasterSeed()) {
+		link.textContent = t('admin.link_failed', 'Import your owner backup to rebuild this link.');
+	} else if (!url) {
 		ensureOwnerFlowGroup(getMasterSeed()).then(() => deriveTagKey(getMasterSeed(), tag.id, tag.version || 1))
 			.then(key => { link.textContent = buildTagLink(tag.id, key, undefined, tag.version || 1); })
 			.catch(() => { link.textContent = t('admin.link_failed', 'Import your owner backup to rebuild this link.'); });
@@ -354,6 +368,7 @@ function tagRow(tag, url, isNew) {
 
 	const reset = button(t('admin.tag_reset', 'Reset link'), 'ui-btn-danger');
 	reset.onclick = async () => {
+		if (!(await requireSeed())) return;
 		const ok = await showConfirm(
 			t('admin.tag_reset_confirm', 'Reset this link? The sticker already written must be replaced.'),
 			{ danger: true }
@@ -466,13 +481,10 @@ function backupBlock() {
 		const chosen = file.files && file.files[0];
 		if (!chosen) return;
 		try {
-			const payload = await readOwnerBackup(await chosen.text(), pass.value);
-			if (!isValidMasterSeed(payload.masterSeed)) throw new Error('bad_seed');
-			if (!isValidOwnerSecret(payload.ownerSecret)) throw new Error('bad_owner');
-			if (!setMasterSeed(payload.masterSeed)) throw new Error('save_failed');
-			saveOwnerSecret(payload.ownerSecret);
-			try { localStorage.setItem('nfc_backup_done', '1'); } catch (e) {}
-			await showAlert(t('admin.backup_restored', 'Backup restored. Reloading the panel.'));
+			const r = await applyOwnerBackup(await chosen.text(), pass.value);
+			await showAlert(r.owner
+				? t('admin.backup_restored', 'Backup restored. Reloading the panel.')
+				: t('restore.seed_only', 'Your tag links are restored, but this node no longer accepts that owner key (it was reset). Use a new CLAIM_TOKEN together with RESET_OWNER to take the node back.'));
 			window.location.reload();
 		} catch (e) {
 			await showAlert(t('admin.backup_restore_failed', 'Could not restore that file. Check the passphrase.'));

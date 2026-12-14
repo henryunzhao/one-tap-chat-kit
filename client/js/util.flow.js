@@ -11,17 +11,16 @@
 // these features.
 //
 // Entry-path fix: applyNfcHash() strips the fragment as soon as it has read
-// it. util.tags.cacheFlowContext() therefore stores t= and g= in per-tab
-// sessionStorage (localStorage fallback) BEFORE that happens, and
-// currentTag()/currentFlowGroup() read that cache. Without it the first poll
-// (2.5s later) sees an empty hash and no group key, so a visitor tapping a
-// sticker could neither send nor receive a bottle. Per-tab storage also stops
-// two open tag links from crossing contexts.
+// it. util.tags.cacheFlowContext() therefore stores t= and g= in localStorage
+// BEFORE that happens, and currentTag()/currentFlowGroup() read that cache.
+// Without it the first poll (2.5s later) sees an empty hash and no group key,
+// so a visitor tapping a sticker could neither send nor receive a bottle.
 
+import { normalizeFlowText } from './util.flowtext.js';
 import { t } from './util.i18n.js';
 import { sealBottleText, openBottleText } from './util.tagbottle.js';
 import {
-	deriveTagKey, currentFlowGroup, currentFlowTag, setFlowGroup
+	deriveTagKey, currentFlowGroup, currentFlowTag, FLOW_GROUP_LS, writeFlowCtx
 } from './util.tags.js';
 
 const DEVICE_KEY = 'chat.flow.device.v1';
@@ -80,7 +79,7 @@ function markSeen(id) {
 export async function ensureFlowGroup() {
 	const existing = currentFlowGroup();
 	if (existing) {
-		setFlowGroup(existing);
+		writeFlowCtx(FLOW_GROUP_LS, existing);
 		return existing;
 	}
 	return '';
@@ -90,7 +89,7 @@ export async function ensureOwnerFlowGroup(seed) {
 	if (!seed) return '';
 	try {
 		const g = await deriveTagKey(seed, 'flow-group', 1);
-		setFlowGroup(g);
+		writeFlowCtx(FLOW_GROUP_LS, g);
 		return g;
 	} catch (e) {
 		return '';
@@ -111,11 +110,22 @@ async function throwBottle(text, to, round, tid) {
 	try { return await res.json(); } catch (e) { return { ok: false, error: 'bad_response' }; }
 }
 
+// A 429 on the poll used to look like "no bottles". Say so once in a while.
+let lastRateNote = 0;
+
 async function fetchBottles() {
 	const tag = currentFlowTag();
 	const g = await ensureFlowGroup();
 	if (!tag || !g) return [];
 	const res = await fetch('/api/flow?tag=' + encodeURIComponent(tag) + '&dh=' + encodeURIComponent(deviceHash()));
+	if (res.status === 429) {
+		const now = Date.now();
+		if (now - lastRateNote > 5 * 60 * 1000) {
+			lastRateNote = now;
+			bubble(t('flow.rate_limited', 'Too many refreshes. Try again in a minute.'), '', '', 1);
+		}
+		return [];
+	}
 	if (!res.ok) return [];
 	const data = await res.json().catch(() => null);
 	if (!data || !data.ok || !Array.isArray(data.bottles)) return [];
@@ -192,15 +202,21 @@ async function send() {
 	if (!composer) return;
 	const input = composer.querySelector('.flow-input');
 	const btn = composer.querySelector('.flow-send');
-	const text = input ? input.value.trim() : '';
-	if (!text) return;
+	const norm = normalizeFlowText(input ? input.value : '');
+	if (norm.error === 'empty') return;
+	if (!norm.ok) {
+		bubble(t('flow.no_links', 'Bottles are one line of plain text — no links.'), '', '', 1);
+		return;
+	}
+	const text = norm.text;
+	if (input) input.value = text;
 	btn.disabled = true;
 	try {
 		const round = Number(composer.dataset.round || 1);
 		const res = await throwBottle(text, replyTarget, round, replyTid);
 		if (res && res.ok) {
 			closeComposer();
-			bubble(t('flow.sent', 'Thrown. It lands at another table.'), '', '', 1);
+			bubble(t('flow.sent', 'Sent to the other tables.'), '', '', 1);
 		} else {
 			bubble(errorLine(res && res.error), '', '', 1);
 		}
@@ -243,7 +259,7 @@ function buildComposer() {
 	const sendBtn = document.createElement('button');
 	sendBtn.type = 'button';
 	sendBtn.className = 'nfc-copy-btn flow-send';
-	sendBtn.textContent = t('flow.send', 'Throw it');
+	sendBtn.textContent = t('flow.send', 'Send');
 	sendBtn.addEventListener('click', send);
 	const cancelBtn = document.createElement('button');
 	cancelBtn.type = 'button';

@@ -37,12 +37,12 @@ import { startIdleWatch, markActivity, consumeIdleNotice } from './util.idle.js'
 // NFC 碰一碰链接支持
 import { applyNfcHash, showBanner, bindDeniedBanner, maybePromptClaim } from './util.nfc.js';
 import { mountFlow } from './util.flow.js';
-import { mountRestoreEntry } from './util.restore.js';
 
 // Message in a bottle: a whole conversation packed into the URL fragment.
 // Checked before the room/tag/claim flow so a bottle link is never consumed
 // or stripped by it.
 import { initBottle } from './util.bottle.js';
+import { mountRestoreEntry } from './util.restore.js';
 
 // White-label brand config, loaded before the UI renders so the buyer's name
 // is in place from the first paint.
@@ -128,6 +128,15 @@ window.notifyMessage = notifyMessage;
 window.setupEmojiPicker = setupEmojiPicker;
 window.handleFileMessage = handleFileMessage;
 window.downloadFile = downloadFile;
+// The download button carries no inline handler (the page's CSP forbids them):
+// one delegated listener serves every file card, old and new.
+document.addEventListener('click', (e) => {
+	const btn = e.target && e.target.closest ? e.target.closest('.file-download-btn') : null;
+	if (!btn) return;
+	const card = btn.closest('.file-message');
+	const id = card && card.dataset ? card.dataset.fileId : '';
+	if (id) downloadFile(id);
+});
 
 // Read-only accessor used by the NFC settings block
 // 供 NFC 设置区读取当前房间
@@ -249,7 +258,11 @@ window.addEventListener('DOMContentLoaded', () => {
 							p: encryptedClientMessage,
 							c: rd.privateChatTargetId
 						};
-						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);						rd.chat.sendMessage(encryptedMessageForServer);
+						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
+						if (!encryptedClientMessage || !encryptedMessageForServer || rd.chat.sendMessage(encryptedMessageForServer) !== true) {
+							addSystemMsg(t('system.send_failed', 'Not sent. Check your connection and try again.'));
+							return;
+						}
 						addMsg(messageContent, false, 'image_private');
 					} else {
 						addSystemMsg(`${t('system.private_message_failed', 'Cannot send private message to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
@@ -261,7 +274,10 @@ window.addEventListener('DOMContentLoaded', () => {
 						addSystemMsg(t('system.alone_no_media', 'Photos and files can only be sent while someone else is in the room.'));
 						return;
 					}
-					rd.chat.sendChannelMessage('image', messageContent);
+					if (rd.chat.sendChannelMessage('image', messageContent) !== true) {
+						addSystemMsg(t('system.send_failed', 'Not sent. Check your connection and try again.'));
+						return; // keep the pictures and text so nothing is lost
+					}
 					addMsg(messageContent, false, 'image');
 				}
 				
@@ -286,7 +302,11 @@ window.addEventListener('DOMContentLoaded', () => {
 							c: rd.privateChatTargetId
 						};
 						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
-						rd.chat.sendMessage(encryptedMessageForServer);					addMsg(text, false, 'text_private');
+						if (!encryptedClientMessage || !encryptedMessageForServer || rd.chat.sendMessage(encryptedMessageForServer) !== true) {
+							addSystemMsg(t('system.send_failed', 'Not sent. Check your connection and try again.'));
+							return;
+						}
+						addMsg(text, false, 'text_private');
 					} else {
 						addSystemMsg(`${t('system.private_message_failed', 'Cannot send private message to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
 					}
@@ -300,9 +320,17 @@ window.addEventListener('DOMContentLoaded', () => {
 						addMsg(text);
 						const bubbles = document.querySelectorAll('#chat-area .bubble.me .bubble-meta');
 						const last = bubbles[bubbles.length - 1];
-						if (last) last.textContent += ' · ' + t('ui.left_for_later', 'left for later');
+						if (last) {
+							last.textContent += ' · ' + t('ui.left_for_later', 'left for later');
+							// The longer meta line needs room, or a short message ("ok") wraps it onto the text.
+							const bubble = last.closest('.bubble');
+							if (bubble) bubble.classList.add('bubble-note');
+						}
 					} else {
-						rd.chat.sendChannelMessage('text', text);
+						if (rd.chat.sendChannelMessage('text', text) !== true) {
+							addSystemMsg(t('system.send_failed', 'Not sent. Check your connection and try again.'));
+							return; // keep the text in the box
+						}
 						addMsg(text);
 					}				}
 			}
@@ -336,45 +364,54 @@ window.addEventListener('DOMContentLoaded', () => {
 			const rd = message.targetRoom && message.targetRoom.chat
 				? message.targetRoom
 				: roomsData[activeRoomIndex];
-			if (rd && rd.chat) {
-				const userName = rd.myUserName || '';
-				const msgWithUser = { ...message, userName };
-				if (rd.privateChatTargetId) {
-					// 私聊文件加密并发送
-					// Encrypt and send private file message
-					const targetClient = rd.chat.channel[rd.privateChatTargetId];
-					if (targetClient && targetClient.shared) {
-						const clientMessagePayload = {
-							a: 'm',
-							t: msgWithUser.type + '_private',
-							d: msgWithUser
-						};
-						const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
-						const serverRelayPayload = {
-							a: 'c',
-							p: encryptedClientMessage,
-							c: rd.privateChatTargetId
-						};
-						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
-						rd.chat.sendMessage(encryptedMessageForServer);
-						
-						// 添加到自己的聊天记录
-						if (msgWithUser.type === 'file_start') {
-							addMsg(msgWithUser, false, 'file_private');
-						}					} else {
-						addSystemMsg(`${t('system.private_file_failed', 'Cannot send private file to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
+			if (!(rd && rd.chat)) return false;
+			const userName = rd.myUserName || '';
+			// targetRoom is a local handle to the live room object (sockets,
+			// keys, DOM state). It must never travel inside the message:
+			// it is circular, so serialising it made every file send fail
+			// silently before anything reached the wire.
+			const { targetRoom: _localRoom, ...wireMessage } = message;
+			const msgWithUser = { ...wireMessage, userName };
+			// The card is recorded in the room the file really goes to, not
+			// whichever room happens to be on screen when the upload starts.
+			const roomIdx = roomsData.indexOf(rd);
+			let ok = false;
+			if (rd.privateChatTargetId) {
+				// 私聊文件加密并发送
+				// Encrypt and send private file message
+				const targetClient = rd.chat.channel[rd.privateChatTargetId];
+				if (targetClient && targetClient.shared) {
+					const clientMessagePayload = {
+						a: 'm',
+						t: msgWithUser.type + '_private',
+						d: msgWithUser
+					};
+					const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
+					const serverRelayPayload = {
+						a: 'c',
+						p: encryptedClientMessage,
+						c: rd.privateChatTargetId
+					};
+					const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
+					ok = !!encryptedClientMessage && !!encryptedMessageForServer && rd.chat.sendMessage(encryptedMessageForServer) === true;
+					// 添加到自己的聊天记录
+					if (ok && msgWithUser.type === 'file_start') {
+						addMsg(msgWithUser, false, 'file_private', null, roomIdx);
 					}
 				} else {
-					// 公共频道文件发送
-					// Send file to public channel
-					rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser);
-					
-					// 添加到自己的聊天记录
-					if (msgWithUser.type === 'file_start') {
-						addMsg(msgWithUser, false, 'file');
-					}
+					addSystemMsg(`${t('system.private_file_failed', 'Cannot send private file to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
 				}
-			}		}
+			} else {
+				// 公共频道文件发送
+				// Send file to public channel
+				ok = rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser) === true;
+				// 添加到自己的聊天记录
+				if (ok && msgWithUser.type === 'file_start') {
+					addMsg(msgWithUser, false, 'file', null, roomIdx);
+				}
+			}
+			return ok;
+		}
 	});
 
 
@@ -432,10 +469,8 @@ window.addEventListener('DOMContentLoaded', () => {
 	// visitor arriving through a link has its key in the fragment, which
 	// currentFlowGroup() prefers over anything derived locally.
 	mountFlow();
-	// New-device recovery lives on the login page: the in-admin restore button
-	// is unreachable without an owner secret, which is the very thing to recover.
-	mountRestoreEntry();
 	maybePromptClaim().catch(() => {});
+	mountRestoreEntry().catch(() => {});
 });
 
 // Listen for language change events

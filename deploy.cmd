@@ -63,7 +63,11 @@ if exist "%CLAIM_FILE%" (
   for /f "usebackq tokens=*" %%T in ("%CLAIM_FILE%") do set "CLAIM_TOKEN=%%T"
 )
 if not defined CLAIM_TOKEN (
-  for /f "usebackq tokens=*" %%T in (`"%NODE_EXE%" -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"`) do set "CLAIM_TOKEN=%%T"
+  rem Run node directly and read the result back from a file. Putting a quoted
+  rem program path plus a quoted argument inside for /f makes cmd strip the outer
+  rem quotes, which breaks "C:\Program Files\nodejs\node.exe".
+  "%NODE_EXE%" -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))" > "%CLAIM_FILE%" 2>nul
+  if exist "%CLAIM_FILE%" for /f "usebackq tokens=*" %%T in ("%CLAIM_FILE%") do set "CLAIM_TOKEN=%%T"
 )
 if not defined CLAIM_TOKEN goto fail_token
 > "%CLAIM_FILE%" echo !CLAIM_TOKEN!
@@ -102,7 +106,7 @@ if not "%RC%"=="0" (
 set "LIVE_URL="
 for /f "tokens=*" %%L in ('findstr /R /C:"https://.*\.workers\.dev" "%DEPLOY_LOG%"') do (
   set "LINE=%%L"
-  for /f "tokens=* delims= " %%U in ("!LINE!") do set "LIVE_URL=%%U"
+  for /f "tokens=1 delims= " %%U in ("!LINE!") do set "LIVE_URL=%%U"
 )
 if not defined LIVE_URL (
   echo       Deployed, but the address could not be read. Open:

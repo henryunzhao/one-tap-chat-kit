@@ -87,7 +87,7 @@
 .flow-actions .flow-send {
 	background: var(--color-accent);
 	border-color: var(--color-accent);
-	color: #ffffff;
+	color: var(--color-on-accent, #ffffff);
 }
 .flow-actions .flow-send:hover {
 	background: var(--color-accent-hover);
@@ -241,13 +241,13 @@
 .settings-content #bottle-compose {
 	background: var(--color-accent);
 	border-color: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 }
 .settings-content .ui-btn-primary:hover,
 .settings-content .display-name-editor button:hover,
 .settings-content #bottle-compose:hover { background: var(--color-accent-hover); }
-.settings-content .ui-btn-danger { background: var(--danger-text); border-color: var(--danger-text); color: #fff; }
-.settings-content .ui-btn-danger:hover { background: var(--danger-text); opacity: .88; }
+.settings-content .ui-btn-danger { background: var(--danger-solid, #d61f45); border-color: var(--danger-solid, #d61f45); color: #fff; }
+.settings-content .ui-btn-danger:hover { background: var(--danger-solid, #d61f45); opacity: .88; }
 .settings-content .ui-btn-neutral,
 .settings-content .bottle-inline-btn.secondary,
 .settings-content #bottle-keepsakes-clear { background: var(--color-surface); color: var(--color-label); }

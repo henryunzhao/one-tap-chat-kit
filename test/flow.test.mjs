@@ -9,20 +9,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const store = new Map();
-// sessionStorage initially shares the same map so the single-tab regression
-// tests below behave exactly as before. The two-tab test replaces it with
-// independent stores to prove per-tab isolation.
 globalThis.localStorage = {
 	getItem: k => (store.has(k) ? store.get(k) : null),
 	setItem: (k, v) => store.set(k, String(v)),
 	removeItem: k => store.delete(k)
 };
-const sharedSession = {
-	getItem: k => (store.has(k) ? store.get(k) : null),
-	setItem: (k, v) => store.set(k, String(v)),
-	removeItem: k => store.delete(k)
-};
-globalThis.sessionStorage = sharedSession;
 globalThis.window = {
 	location: {
 		origin: 'https://bar.test',
@@ -113,77 +104,6 @@ await test('without a cached group key there is no silent fallback key', () => {
 	globalThis.window.location.hash = '#t=table3abc&k=TAGKEY_ABC_123456&v=1';
 	assert.equal(currentFlowGroup(), '', 'no link key and no cache means no bottle key');
 	globalThis.window.location.hash = '#t=table3abc&k=TAGKEY_ABC_123456&v=1&g=STORE_GROUP_KEY_ALPHA';
-	store.clear();
-});
-
-// ---- Per-tab isolation (v4.3.8: two NFC links in one browser) --------------
-
-await test('two tabs hold independent tag/group context', () => {
-	// Two independent per-tab stores plus one shared localStorage, matching a
-	// real browser where tabs share localStorage but not sessionStorage.
-	const shared = new Map();
-	globalThis.localStorage = {
-		getItem: k => (shared.has(k) ? shared.get(k) : null),
-		setItem: (k, v) => shared.set(k, String(v)),
-		removeItem: k => shared.delete(k)
-	};
-	const tabStore = () => {
-		const m = new Map();
-		return {
-			getItem: k => (m.has(k) ? m.get(k) : null),
-			setItem: (k, v) => m.set(k, String(v)),
-			removeItem: k => m.delete(k)
-		};
-	};
-	const tabA = tabStore();
-	const tabB = tabStore();
-
-	// Tab A enters table A and caches into its own session + shared local.
-	globalThis.sessionStorage = tabA;
-	globalThis.window.location.hash = '#t=tableA1&k=TAGKEY_AAA11111111&v=1&g=GROUPKEY_ALPHA1';
-	cacheFlowContext(parseTagHash());
-
-	// Tab B enters table B, overwriting the SHARED local value.
-	globalThis.sessionStorage = tabB;
-	globalThis.window.location.hash = '#t=tableB2&k=TAGKEY_BBB22222222&v=1&g=GROUPKEY_BETA22';
-	cacheFlowContext(parseTagHash());
-	globalThis.window.location.hash = '';
-
-	// Tab A still reads its own context, not B's, even though localStorage now
-	// holds B's value. This is the exact cross-talk the fix must prevent.
-	globalThis.sessionStorage = tabA;
-	assert.equal(currentFlowTag(), 'tableA1', 'tab A tag must survive tab B entry');
-	assert.equal(currentFlowGroup(), 'GROUPKEY_ALPHA1', 'tab A group must not be replaced by tab B');
-
-	// Tab B reads its own context too.
-	globalThis.sessionStorage = tabB;
-	assert.equal(currentFlowTag(), 'tableB2', 'tab B sees its own tag');
-	assert.equal(currentFlowGroup(), 'GROUPKEY_BETA22', 'tab B sees its own group');
-
-	// Restore the shared-session mocks for subsequent tests.
-	globalThis.localStorage = {
-		getItem: k => (store.has(k) ? store.get(k) : null),
-		setItem: (k, v) => store.set(k, String(v)),
-		removeItem: k => store.delete(k)
-	};
-	globalThis.sessionStorage = sharedSession;
-	store.clear();
-	globalThis.window.location.hash = '#t=table3abc&k=TAGKEY_ABC_123456&v=1&g=STORE_GROUP_KEY_ALPHA';
-});
-
-await test('session context wins over a stale localStorage value', () => {
-	store.clear();
-	globalThis.window.location.hash = '';
-	// Shared store holds an old group; this tab's session holds a new one.
-	store.set(FLOW_GROUP_LS, 'STALE_GROUP_OLD');
-	const m = new Map([[FLOW_GROUP_LS, 'FRESH_GROUP_NEW']]);
-	globalThis.sessionStorage = {
-		getItem: k => (m.has(k) ? m.get(k) : null),
-		setItem: (k, v) => m.set(k, String(v)),
-		removeItem: k => m.delete(k)
-	};
-	assert.equal(currentFlowGroup(), 'FRESH_GROUP_NEW', 'per-tab value must win');
-	globalThis.sessionStorage = sharedSession;
 	store.clear();
 });
 

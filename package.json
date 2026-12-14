@@ -1,6 +1,6 @@
 {
   "name": "nfc-tap-chat",
-  "version": "4.3.8",
+  "version": "4.3.11",
   "description": "White-label NFC one-tap end-to-end encrypted chat. Deploy to your own Cloudflare account under your own brand.",
   "main": "worker/index.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "build:docker": "vite build",
-    "test": "node test/aead.test.mjs && node test/config.test.mjs && node test/qr.test.mjs && node test/bottle.test.mjs && node test/bottle-ui.test.mjs && node test/v42.test.mjs && node test/nfc-ui.test.mjs && node test/flow.test.mjs && node test/flow-worker.test.mjs && node test/claim-ui.test.mjs && node test/claim-race.test.mjs && node test/restore-ui.test.mjs && node test/hardening.test.mjs && node test/theme.test.mjs"
+    "test": "node test/aead.test.mjs && node test/config.test.mjs && node test/qr.test.mjs && node test/bottle.test.mjs && node test/bottle-ui.test.mjs && node test/v42.test.mjs && node test/nfc-ui.test.mjs && node test/flow.test.mjs && node test/flow-worker.test.mjs && node test/claim-ui.test.mjs && node test/hardening.test.mjs && node test/theme.test.mjs && node test/recovery.test.mjs && node test/router.test.mjs && node test/xss.test.mjs && node test/claim-race.test.mjs && node test/i18n.test.mjs && node test/files.test.mjs && node test/limiter.test.mjs && node test/polish.test.mjs"
   },
   "cloudflare": {
     "label": "NFC One-Tap Encrypted Chat (white-label)",

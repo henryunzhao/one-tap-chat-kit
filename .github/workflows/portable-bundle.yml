@@ -78,6 +78,11 @@ jobs:
           # documented release disagree.
           head -5 CHANGELOG.md | grep -Eq "^## ${VERSION//./\\.}( |$)" \
             || { echo "CHANGELOG top section must be $VERSION (from package.json)."; exit 1; }
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "package.json version is not x.y.z: $VERSION"; exit 1; }
+          LOCK=$(node -p "require('./package-lock.json').version")
+          test "$LOCK" = "$VERSION" || { echo "package-lock.json ($LOCK) does not match package.json ($VERSION)"; exit 1; }
+          LOCKPKG=$(node -p "require('./package-lock.json').packages[''].version")
+          test "$LOCKPKG" = "$VERSION" || { echo "package-lock.json root package ($LOCKPKG) does not match package.json ($VERSION)"; exit 1; }
           test "$BASE_ASSET" != "$ASSET" || { echo "BASE_ASSET must differ from ASSET"; exit 1; }
           test "$BASE_TAG" != "$RELEASE_TAG" || { echo "BASE_TAG must differ from RELEASE_TAG"; exit 1; }
           gh release view "$BASE_TAG" --json assets --jq '.assets[].name' \
@@ -87,6 +92,7 @@ jobs:
       - name: Install dependencies and build
         run: |
           npm ci
+          npm test
           npm run build
 
       - name: Download runtime base bundle
@@ -129,6 +135,8 @@ jobs:
           grep -q 'nfc_owner_node' dist/assets/*.js
           grep -q 'prebuilt app' deploy.cmd
           grep -q 'login-modal open' dist/assets/*.js
+          grep -q 'nfc-owner-backup-v2' dist/assets/*.js
+          grep -q 'restore-entry' dist/assets/*.js
           ! grep -q 'debug:!0' dist/assets/*.js
           grep -q 'AI-generated sample portraits' client/public/avatars/README.md
           ! grep -Eq '(^|[^[:alnum:]_])(alert|confirm)\(' dist/assets/*.js

@@ -1,45 +1,73 @@
 # Changelog
 
-## 4.3.8 (production hardening: recovery, per-tab flow, byte-accurate limits)
+## 4.3.11 (flood guard, honest limits, readable buttons)
 
-Fixes the owner-review defect list D01–D08 on top of 4.3.7. NFC data format,
-Worker name and Durable Object migrations are unchanged. Flow tag identity
-(D10) and WebSocket tiered limits (D11) remain deliberately out of scope.
+Built on 4.3.10 after two more audits. No new features. Nothing about NFC data, the Worker name, the Durable Object migrations or the crypto protocol changed; every existing tag keeps working.
 
-- **Recovery on a new device (D01).** The login page now has a "Restore owner
-  access" entry: choose the encrypted backup and enter its passphrase to
-  restore the master seed + owner secret locally, with no server call. Node
-  Admin can also create a one-time `#owner=` link that makes another device the
-  owner without joining any room. The in-admin restore button is unchanged.
-- **Per-tab Flow context (D02).** Tag id and group key are stored in
-  sessionStorage (localStorage fallback), so two open tag links no longer
-  cross-contaminate. Added a two-tab isolation test.
-- **Claim/status race (D03).** A shared `claimInProgress` flag suppresses the
-  claim prompt while a token is being redeemed, including out-of-order status
-  responses. Added a deferred-response race test.
-- **Read-path limits & byte-accurate bodies (D04).** Bottle and flow GET reads
-  are rate limited per address; GET requests now carry the real client IP;
-  `readJson` counts UTF-8 bytes, not UTF-16 code units.
-- **Backup KDF upgrade (D05).** New backups use PBKDF2-SHA256 with 600000
-  iterations and a versioned format. Older 150000-iteration backups still
-  restore: the iteration count is read from each file's own `kdf` tag.
-- **Release tag from source (D06).** CI derives `RELEASE_TAG` from
-  `package.json` at runtime and rejects a build whose CHANGELOG top section
-  disagrees with that version. No more hard-coded tag that can overwrite an
-  older release.
-- **Docs aligned (D07/D08).** Connection limit, test count and the claim-token
-  steps now match the code and the guided setup page; bottle success copy no
-  longer claims delivery ("Sent to the table network"). Test chapter states
-  that dependencies must be installed first.
-- New tests: `claim-race` and `restore-ui`; flow and hardening suites extended
-  for per-tab isolation, byte counting and GET limits.
-- **Versioned release asset names (D09).** The downloadable assets are now
-  `nfc-tap-chat-v4.3.8.zip` (portable deployer) and
-  `one-tap-chat-v4.3.8.zip` (source kit), replacing the generic
-  `portable-win.zip` / `portable-source.zip`. CI derives both names from
-  `package.json`, so they track the shipped tag automatically; the permanent
-  v1.0 base asset keeps its original name and is never touched. The setup
-  page links to the exact versioned asset.
+- **Per-connection flood guard.** The Worker now limits messages and bytes per WebSocket (generous token buckets: a burst of 200 messages / 96 MB, refilled at 100 per second / 48 MB per second). The heaviest legitimate file transfer is far below that; a script that floods is dropped first and disconnected only if it keeps going. Covered by `test/limiter.test.mjs`.
+- **Privacy wording matches what the node does.** "Complete anonymity / no personal information collected" is replaced, in all five languages, by "no account required — no registration or personal profile; network addresses may be processed temporarily for security and rate limiting". The "zero history" text now mentions the one exception: an encrypted note left for the next person, kept up to 7 days and deleted once read.
+- **Release workflow runs `npm test`** before building.
+- **File limits follow the room.** Every recipient gets a separately encrypted copy, so an upload costs about 2.4 × size × people. The per-transfer cap is now 25 MB for 1–2 recipients and shrinks with the room so the total stays near 120 MB (about 10 MB with 5 recipients, 3.5 MB with 14). The refusal message states the room's limit.
+- **File sending is more honest.** A failed `file_start` stops the transfer instead of sending volumes into the void; a "Preparing file…" notice shows while a large file is compressed; compress/save errors and the Sending/Receiving labels are translated. A failed save leaves the file downloadable so you can retry.
+- **Unsaved files are released.** A finished file nobody saves is dropped from memory after 30 minutes and its card says **No longer available**, so it no longer sits against the 120 MB retained cap.
+- **Flow bottles are one line, no links.** Line breaks become spaces; text containing `http://`, `https://`, `www.` or a bare link-like address is refused with a notice.
+- **Readable buttons on any brand colour.** Six more controls hard-coded white text on the accent colour (Flow send, settings primary buttons, display-name button, the unread counters, the download button, among others); with a light brand colour such as yellow the text was unreadable. All accent-filled controls now use the computed on-accent colour, and a test fails if one is added with literal white.
+- **Dark mode badges.** The on/off badges and warning text used light-only pastel colours in dark mode. They now have a dark set; solid red buttons keep a fixed red so white text stays readable.
+- **Accessibility.** The message box is a labelled multi-line textbox; the file dialog has dialog semantics, closes on Esc and returns focus; the website's dismiss button is translated.
+- **Wording.** The Chinese interface says **节点所有者** (node owner) instead of 车主, including backup, restore and report text; the site eyebrow is brand-neutral.
+- **Small fixes.** Emoji newer than Unicode 16 are removed from the picker (older phones drew empty boxes); deleting the last character no longer leaves a stray line break that hid the placeholder.
+- **Docs.** README lists the 72-hour table bottles in the storage summary; terms (owner backup, owner key, owner link) are the same in README, manual and UI; the manual says the day boundary and opening hours use a fixed UTC offset with no daylight-saving adjustment, that "days a room stays open" counts rotation periods, and to delete the old `claim-token.txt` before a RESET_OWNER re-claim.
+
+## 4.3.10 (release path green, bounded file transfer, failures you can see)
+
+Built on 4.3.9 after four more audits. The release workflow, asset naming, and the claim-race test come from the line already published on GitHub; everything else stays from 4.3.9. Nothing about NFC data, the Worker name or the Durable Object migrations changed; every existing tag keeps working.
+
+- **Release path fixed.** `admin.seed_missing` was defined twice in every language (since 4.3.8), which made the workflow's i18n check exit with an error. The older copies are gone. New `test/i18n.test.mjs` runs the workflow's own parsing locally (no duplicates, the same keys and placeholders in all five languages), and it fails on 4.3.9.
+- **Release assets named from the version**, as on the published line: `nfc-tap-chat-v<version>.zip` and `one-tap-chat-v<version>.zip`, derived from `package.json`; `site/config.js` points at the versioned asset. The workflow keeps the package-lock checks from 4.3.9.
+- **Received files are bounded.** One transfer holds at most 25 MB and 100 files. Announced sizes, hashes, counts and the file list are validated; each volume must be a plain base64 string within the size limit, repeated volumes are ignored, at most four files are received at once, and the memory held for unsaved files is capped. A transfer that stalls for five minutes is dropped and its card says **Incomplete**.
+- **Decompression is bounded by the real output.** The announced size is not trusted: the data is inflated in small slices and stopped the moment it exceeds the announced size, and a result that differs from it is refused. Archive entries are bounds-checked and saved under a cleaned file name.
+- **Memory is released.** After a successful save the volumes are freed and the card says **Saved**.
+- **Files work with more than one other person.** Every volume is encrypted once per recipient, so one 256 KB volume became a packet of about 0.6 MiB for each person in the room. With two or more others that passed 1 MiB, the limit older Cloudflare runtimes (and local `wrangler dev`) put on one WebSocket message: the connection was closed and the file never arrived. (Cloudflare raised the limit to 32 MiB in late 2025; the node's own ceiling is 8 MiB.) The volume size now follows the room size so a packet stays under 1 MiB (up to about 50 others; beyond that it stays under the node's 8 MiB), and sending pauses while the socket queue is long.
+- **Failures are visible.** A message, picture or file that could not be sent is no longer shown as sent: text and pictures stay in the box with a notice, a file stops and its card says **Failed**. Reading bottles or tables no longer treats "too many requests" as "nothing here"; it says to wait.
+- **Files go to the right room.** The sender's card is recorded in the room the file is going to, even if the person switched rooms during the upload, and a file arriving for a room that is not on screen is still collected instead of being dropped.
+- **Claim race.** The claim prompt also stays shut while a claim token is being redeemed and re-checks after the status answer arrives (`test/claim-race.test.mjs`).
+- **Help text.** The English and Chinese security blurb said AES-256; the app uses ChaCha20-Poly1305. The text now matches the other languages and no longer names an algorithm.
+- `site/index.html`: the dismiss button no longer uses an inline `onclick`.
+
+Not changed on purpose: `deploy.cmd` (needs a run on real Windows first), the `ws:`/`wss:` source in the CSP, and the layered CSS.
+
+## 4.3.9 (audit fixes: read limits by real address, file transfer, mobile and dark-mode polish, XSS review)
+
+Scope agreed after the two audits of 4.3.8. Nothing about NFC data, the Worker name or the Durable Object migrations changed; every existing tag keeps working.
+
+- **Per-address limits now see the real address on every request.** In 4.3.8 the front Worker added the caller's address only to POST requests, so GET requests carried none (the new read limit was skipped) and a client-supplied `x-node-ip` header on GET was trusted (a limit could be dodged, or a victim's address locked out). The front Worker now overwrites that header on **every** `/api/*` request from the Cloudflare address. New `test/router.test.mjs` drives the real Worker into a real room; it fails against 4.3.8 and passes now. (The 4.3.8 limiter tests had called the room directly with a hand-written header, which is why the gap was invisible.)
+- **File transfer works again.** The message handed to the encryptor carried a local handle to the whole room object; it is circular, serialising threw, the error was swallowed, and nothing reached the wire. The sender saw its own card, the receiver never got one. The handle is now stripped before sending. Checked in two browsers: text file, 700 KB binary (byte-identical SHA-256 after download) and a two-file bundle.
+- **XSS review of every dynamic-markup sink.** Nicknames, messages, room names, file names, avatars, brand and admin text were already escaped or rendered as text. Two real findings fixed: (1) a peer's `totalVolumes` in a file-start message went into the card unescaped (HTML injection; the CSP blocked script, but markup could be injected); file-start metadata is now validated and counters are coerced to numbers; (2) the received-file Download button used an inline `onclick`, which the CSP blocks, so it silently did nothing; it now uses one delegated listener. `test/xss.test.mjs` also counts `innerHTML` sinks so a new one has to be reviewed.
+- **Mobile.** The last message is no longer hidden under the composer (a rule in `system-ui.css` overrode the phone padding). Short messages alone in a room ("ok") no longer wrap the time line over the text.
+- **Light mode.** Your own file card is readable (white text on light grey before).
+- **Dark mode.** The composer in private mode is readable (light text on a light purple fill before).
+- **Private bubbles** are solid purple, no gradient plus ring. The upload dialog background and border sit on the right element.
+- **Login page scrolls on short screens** instead of clipping the form.
+- **Accessibility.** The Enter and Send buttons get translated `aria-label`s; settings buttons are `type="button"`.
+- **deploy.cmd** builds the claim key without the `for /f` quote-stripping trap and reads the live URL with `tokens=1`. *Not run on a real Windows machine; the fix follows cmd's documented quote rules.*
+- **Docs corrected.** The 4.3.8 entry said one claim sequence was documented identically in README, MANUAL and the setup site; that was wrong (the Deploy-button steps said to leave every field empty although `CLAIM_TOKEN` is required). README and MANUAL now match the site: the token is the one value you type. Test-suite count updated to fifteen.
+
+## 4.3.8 (recovery loop closed, per-tab tables, read limits, release hygiene)
+
+Scope agreed after the audit of 4.3.7. Nothing about NFC data, the Worker name or the Durable Object migrations changed; every existing tag, active or not yet activated, keeps working.
+
+- **New-phone recovery now works.** The login page of a claimed node shows **Node owner? Restore access** (only on a device that is not the owner). Pick the Owner backup file, enter the passphrase, done. Before, "Restore from backup" lived inside the admin pane that only an existing owner could open. **Owner link** (Settings → Owner credential → Copy owner link) hands owner access to another device; opening it adds the key and asks for the backup so tag links come out exactly as printed.
+- **No more silent wrong links.** Creating a tag, resetting a link or showing a link on a device without the master seed now stops and offers the restore dialog, instead of deriving links from a fresh random seed.
+- **Tables are per browser tab.** The flow context (which table, which group key) is kept in `sessionStorage` first, so two tabs on two different tags no longer read each other's table. `localStorage` stays as a fallback for a tab that has not seen a tag link yet.
+- **Claim race.** A claim link in the address bar no longer races the "claim this node" prompt; the prompt is skipped while a link is being handled.
+- **Read endpoints are rate limited.** Flow GET and Table-bottle GET: 12 requests per minute per device id and 90 per minute per address (hashed). A normal client polls twice a minute. Counters live in `getrl:` keys and are swept by the alarm.
+- **Request bodies are capped by real bytes.** `readJson` counts UTF-8 bytes while streaming and stops reading at 64 KiB, with or without `Content-Length` (before: character count after buffering the whole body).
+- **Owner backup KDF: PBKDF2-SHA-256, 600,000 rounds** (file format `nfc-owner-backup-v2`, rounds recorded in the file, clamped to 100,000–2,000,000 on read). v1 files (150,000 rounds) still open.
+- **Release tag comes from `package.json`.** CI computes `v<version>`, and fails if `package-lock.json` or `CHANGELOG.md` do not match.
+- **Docs aligned:** 60 connections per address / 300 per node, thirteen test suites, one claim sequence in README, MANUAL and the setup site, `npm install` before tests, the flow button says "Send" and the confirmation says "Sent to the other tables."
+- New test: `recovery` (backup v1/v2, hostile iteration counts, restore on an empty device, owner link, per-tab context); `hardening` gained byte-cap and read-limit cases.
+
+Not in this release (on purpose): authenticating Flow reads with a tag-key proof (needs a compatibility design for already-printed tags), WebSocket message size/rate tiers.
 
 ## 4.3.7 (one skin, brand-driven, light + dark; merge of 4.3.6 and 4.3.2-hardened)
 

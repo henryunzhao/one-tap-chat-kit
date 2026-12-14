@@ -442,7 +442,7 @@ letter-spacing: 0.6px;
 
 .room .unread {
 	background: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 	font-size: 12px;
 	border-radius: var(--radius-pill);
 	padding: 2px 7px;
@@ -1161,7 +1161,7 @@ letter-spacing: 0.6px;
 .file-download-btn {
 	padding: 10px;
 	background: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 	border: none;
 	border-radius: 50%;
 	cursor: pointer;
@@ -1505,7 +1505,7 @@ letter-spacing: 0.6px;
 
 .file-upload-send-btn {
 	background: var(--color-accent);
-	color: #fff;
+	color: var(--color-on-accent, #ffffff);
 }
 
 .file-upload-send-btn:hover:not(:disabled) {
